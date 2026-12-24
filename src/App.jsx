@@ -457,7 +457,7 @@ export default function App() {
   // If running outside Claude.ai, fetch full dataset from /data.json
   useEffect(() => {
     if (!dataLoading) return;
-    fetch('/data.json')
+    fetch('/data.json', { cache: 'no-cache' })
       .then(async r => {
         if (!r.ok) throw new Error('fetch failed: ' + r.status);
         const ct = r.headers.get('content-type') || '';
@@ -716,14 +716,17 @@ export default function App() {
     })).sort((a,b) => b.gp - a.gp);
   }, [teamMatches, selectedTeam]);
 
+  const teamPlayedSeasons = useMemo(() => {
+    return [...new Set(teamMatches.map(m => m[6]))].sort((a, b) => a - b);
+  }, [teamMatches]);
+
   // Dashboard season stats
   const dashboardSeasonId = useMemo(() => {
-    // If manually selected use that, otherwise default to latest season with played matches
-    if (dashboardSeason !== null) return dashboardSeason;
-    const played = teamMatches.map(m => m[6]);
-    if (played.length === 0) return null;
-    return Math.max(...played);
-  }, [dashboardSeason, teamMatches]);
+    // If manually selected and valid for this team use that, otherwise default to latest season with played matches
+    if (dashboardSeason !== null && teamPlayedSeasons.includes(dashboardSeason)) return dashboardSeason;
+    if (teamPlayedSeasons.length === 0) return null;
+    return teamPlayedSeasons[teamPlayedSeasons.length - 1];
+  }, [dashboardSeason, teamPlayedSeasons]);
 
   const seasonTeamMatches = useMemo(() => {
     if (dashboardSeasonId === null) return [];
@@ -1504,7 +1507,7 @@ ${rows}
 
                 {/* Eastern Conference tab */}
                 {(standingsTab === "eastern" || standingsTab === "western") && (() => {
-                  const seasonPlayed = effectiveMatches.filter(m => m[6] === standingsSeason && m[3] >= 0);
+                  const seasonPlayed = effectiveMatches.filter(m => m[6] === standingsSeason && m[3] >= 0 && m[5] === "Regular");
                   const buildFormData = (rows) => {
                     const fd = {};
                     rows.forEach(r => {
@@ -1512,12 +1515,7 @@ ${rows}
                         .filter(m => m[1] === r.team || m[2] === r.team)
                         .sort((a, b) => a[0].localeCompare(b[0]));
                       const last10 = tm.slice(-10);
-                      fd[r.team] = last10.map(m => {
-                        const isHome = m[1] === r.team;
-                        const gf = isHome ? m[3] : m[4];
-                        const ga = isHome ? m[4] : m[3];
-                        return gf > ga ? "W" : gf < ga ? "L" : "D";
-                      });
+                      fd[r.team] = last10.map(m => getResult(m, r.team) || undefined);
                       while (fd[r.team].length < 10) fd[r.team].push(undefined);
                     });
                     return fd;
@@ -1534,20 +1532,15 @@ ${rows}
 
                 {/* Supporter's Shield tab */}
                 {standingsTab === "shield" && (() => {
-                  // Compute last 10 played matches per team for selected season (all match types)
-                  const seasonPlayed = effectiveMatches.filter(m => m[6] === standingsSeason && m[3] >= 0);
+                  // Compute last 10 played regular-season matches per team for selected season
+                  const seasonPlayed = effectiveMatches.filter(m => m[6] === standingsSeason && m[3] >= 0 && m[5] === "Regular");
                   const formData = {};
                   standingsData.forEach(r => {
                     const teamMatches = seasonPlayed
                       .filter(m => m[1] === r.team || m[2] === r.team)
                       .sort((a, b) => a[0].localeCompare(b[0])); // oldest first
                     const last10 = teamMatches.slice(-10);
-                    formData[r.team] = last10.map(m => {
-                      const isHome = m[1] === r.team;
-                      const gf = isHome ? m[3] : m[4];
-                      const ga = isHome ? m[4] : m[3];
-                      return gf > ga ? "W" : gf < ga ? "L" : "D";
-                    });
+                    formData[r.team] = last10.map(m => getResult(m, r.team) || undefined);
                     // Pad to 10 from the front if fewer than 10 played
                     while (formData[r.team].length < 10) {
                       formData[r.team].push(undefined);
@@ -1576,14 +1569,22 @@ ${rows}
             {/* ── SEASON STATS ── */}
             <div style={{background:"rgba(255,255,255,0.03)", borderRadius:14, padding:20, marginBottom:20, border:"1px solid rgba(255,255,255,0.07)"}}>
               {/* Season selector header */}
-              <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:16}}>
-                <h3 style={{margin:0, fontSize:13, color:"#aaa", textTransform:"uppercase", letterSpacing:3, fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700}}>Season Stats</h3>
+              <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", gap:12, flexWrap:"wrap", marginBottom:16}}>
+                <div style={{display:"flex", alignItems:"center", gap:8, flexWrap:"wrap"}}>
+                  <h3 style={{margin:0, fontSize:13, color:"#aaa", textTransform:"uppercase", letterSpacing:3, fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700}}>Season Stats</h3>
+                  {dashboardSeasonId !== null && MLS_CUP_WINNERS[dashboardSeasonId] === selectedTeam && (
+                    <span title="MLS Cup Champion" style={{fontSize:10, fontWeight:700, fontFamily:"'Barlow Condensed', sans-serif", textTransform:"uppercase", letterSpacing:0.5, background:"rgba(200,16,46,0.25)", color:"#ff8a9a", border:"1px solid rgba(200,16,46,0.4)", borderRadius:4, padding:"2px 7px", whiteSpace:"nowrap"}}>🏆 MLS Cup</span>
+                  )}
+                  {dashboardSeasonId !== null && SUPPORTERS_SHIELD_WINNERS[dashboardSeasonId] === selectedTeam && (
+                    <span title="Supporters Shield Winner" style={{fontSize:10, fontWeight:700, fontFamily:"'Barlow Condensed', sans-serif", textTransform:"uppercase", letterSpacing:0.5, background:"rgba(236,232,58,0.15)", color:"#ECE83A", border:"1px solid rgba(236,232,58,0.3)", borderRadius:4, padding:"2px 7px", whiteSpace:"nowrap"}}>🛡 Shield</span>
+                  )}
+                </div>
                 <select
-                  value={dashboardSeason ?? dashboardSeasonId ?? ""}
+                  value={dashboardSeasonId ?? ""}
                   onChange={e => setDashboardSeason(e.target.value === "" ? null : parseInt(e.target.value))}
                   style={{background:"rgba(255,255,255,0.08)", color:"#fff", border:"1px solid rgba(255,255,255,0.15)", borderRadius:7, padding:"5px 10px", fontSize:12, fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700, letterSpacing:1, textTransform:"uppercase", cursor:"pointer"}}
                 >
-                  {playedSeasons.slice().reverse().map(s => (
+                  {(teamPlayedSeasons.length > 0 ? teamPlayedSeasons : playedSeasons).slice().reverse().map(s => (
                     <option key={s} value={s} style={{background:"#1a1a2e"}}>Season {s} — {s + 1995}</option>
                   ))}
                 </select>
@@ -1628,52 +1629,77 @@ ${rows}
                       </div>
                     </div>
                   ))}
-                  {/* Form guide */}
+                  {/* Form guide (Regular Season + Playoffs) */}
                   {(() => {
                     const regularMatches = [...effectiveMatches]
                       .filter(m => m[5] === "Regular" && m[6] === dashboardSeasonId &&
                         (m[1] === selectedTeam || m[2] === selectedTeam))
                       .sort((a, b) => a[0].localeCompare(b[0]));
-                    if (regularMatches.length === 0) return null;
+                    const playoffMatches = [...effectiveMatches]
+                      .filter(m => m[5] !== "Regular" && m[6] === dashboardSeasonId &&
+                        (m[1] === selectedTeam || m[2] === selectedTeam))
+                      .sort((a, b) => a[0].localeCompare(b[0]));
+                    const totalFormMatches = regularMatches.length + playoffMatches.length;
+                    if (totalFormMatches === 0) return null;
+                    const renderBox = (m, key, isPlayoff) => {
+                      const played = m[3] >= 0;
+                      const res = played ? getResult(m, selectedTeam) : null;
+                      const bg = !played ? "rgba(255,255,255,0.05)"
+                        : res === "W" ? "#27ae60"
+                        : res === "L" ? "#e74c3c"
+                        : "#f39c12";
+                      const isHome = m[1] === selectedTeam;
+                      const opp = isHome ? m[2] : m[1];
+                      const pd = played ? getPenData(m) : null;
+                      const pkNote = pd ? (pd.h != null ? ` (${isHome ? pd.h : pd.a}–${isHome ? pd.a : pd.h} PK)` : " (PK)") : "";
+                      const score = played ? `${isHome ? `${m[3]}–${m[4]}` : `${m[4]}–${m[3]}`}${pkNote}` : "unplayed";
+                      return (
+                        <div
+                          key={key}
+                          title={`${m[0]} · ${m[5]}: ${isHome ? "vs" : "@"} ${opp} ${score}`}
+                          style={{
+                            flex: 1,
+                            aspectRatio: "1",
+                            background: bg,
+                            borderRadius: 4,
+                            border: !played
+                              ? "1px solid rgba(255,255,255,0.08)"
+                              : isPlayoff
+                              ? "1px solid rgba(255,255,255,0.45)"
+                              : "none",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontSize: totalFormMatches > 25 ? 7 : 9,
+                            fontWeight: 800,
+                            color: res === "D" ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.95)",
+                            fontFamily: "'Barlow Condensed', sans-serif",
+                            minWidth: 0,
+                            cursor: "default",
+                          }}
+                        >
+                          {res || ""}
+                        </div>
+                      );
+                    };
                     return (
                       <div style={{marginTop:16, paddingTop:14, borderTop:"1px solid rgba(255,255,255,0.06)"}}>
-                        <div style={{fontSize:10, color:"#666", textTransform:"uppercase", letterSpacing:3, fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700, marginBottom:8}}>Form Guide</div>
-                        <div style={{display:"flex", gap:3}}>
-                          {regularMatches.map((m, i) => {
-                            const played = m[3] >= 0;
-                            const res = played ? getResult(m, selectedTeam) : null;
-                            const bg = !played ? "rgba(255,255,255,0.05)"
-                              : res === "W" ? "#27ae60"
-                              : res === "L" ? "#e74c3c"
-                              : "#f39c12";
-                            const isHome = m[1] === selectedTeam;
-                            const opp = isHome ? m[2] : m[1];
-                            const score = played ? (isHome ? `${m[3]}–${m[4]}` : `${m[4]}–${m[3]}`) : "unplayed";
-                            return (
-                              <div
-                                key={i}
-                                title={`${m[0]}: ${isHome ? "vs" : "@"} ${opp} ${score}`}
-                                style={{
-                                  flex: 1,
-                                  aspectRatio: "1",
-                                  background: bg,
-                                  borderRadius: 4,
-                                  border: played ? "none" : "1px solid rgba(255,255,255,0.08)",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  fontSize: regularMatches.length > 25 ? 7 : 9,
-                                  fontWeight: 800,
-                                  color: res === "D" ? "rgba(0,0,0,0.6)" : "rgba(255,255,255,0.9)",
-                                  fontFamily: "'Barlow Condensed', sans-serif",
-                                  minWidth: 0,
-                                  cursor: "default",
-                                }}
-                              >
-                                {res || ""}
-                              </div>
-                            );
-                          })}
+                        <div style={{display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8}}>
+                          <div style={{fontSize:10, color:"#666", textTransform:"uppercase", letterSpacing:3, fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700}}>
+                            Form Guide{playoffMatches.length > 0 ? " (Regular + Playoffs)" : ""}
+                          </div>
+                          {playoffMatches.length > 0 && (
+                            <div style={{fontSize:10, color:"#ff8a9a", textTransform:"uppercase", letterSpacing:1.5, fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700}}>
+                              {playoffMatches.length} Playoff {playoffMatches.length === 1 ? "Match" : "Matches"}
+                            </div>
+                          )}
+                        </div>
+                        <div style={{display:"flex", gap:3, alignItems:"stretch"}}>
+                          {regularMatches.map((m, i) => renderBox(m, `r${i}`, false))}
+                          {regularMatches.length > 0 && playoffMatches.length > 0 && (
+                            <div style={{width:2, background:"rgba(255,107,122,0.5)", borderRadius:1, margin:"0 3px", flexShrink:0}} title="Playoffs" />
+                          )}
+                          {playoffMatches.map((m, i) => renderBox(m, `p${i}`, true))}
                         </div>
                       </div>
                     );
@@ -1690,13 +1716,15 @@ ${rows}
               {seasonAllMatches.length === 0 ? (
                 <div style={{color:"#555", fontSize:13, textAlign:"center", padding:"16px 0"}}>No matches scheduled this season.</div>
               ) : (() => {
-                const isCurrentSeason = dashboardSeasonId === Math.max(...seasons);
                 const played = [...seasonAllMatches].filter(m => m[3] >= 0).sort((a,b) => b[0].localeCompare(a[0]));
                 const upcoming = [...seasonAllMatches].filter(m => m[3] < 0).sort((a,b) => a[0].localeCompare(b[0]));
+                const isInProgressSeason = upcoming.length > 0;
                 const MatchRow = ({m, rowKey}) => {
                   const isHome = m[1] === selectedTeam;
                   const res = getResult(m, selectedTeam);
                   const resColor = res==="W" ? "#27ae60" : res==="L" ? "#e74c3c" : "#f39c12";
+                  const pd = res ? getPenData(m) : null;
+                  const pkLabel = pd ? (pd.h != null ? `${isHome ? pd.h : pd.a}–${isHome ? pd.a : pd.h} PK` : "PK") : null;
                   return (
                     <div key={rowKey} style={{display:"flex", alignItems:"center", justifyContent:"space-between", padding:"10px 0", borderBottom:"1px solid rgba(255,255,255,0.05)"}}>
                       <div style={{display:"flex", alignItems:"center", gap:12}}>
@@ -1707,16 +1735,23 @@ ${rows}
                             <span style={{fontSize:14, fontWeight:600}}>{isHome ? `vs ${m[2]}` : `@ ${m[1]}`}</span>
                             <span style={{fontSize:10, color:"#888", background:"rgba(255,255,255,0.1)", padding:"2px 6px", borderRadius:4}}>{isHome ? "H" : "A"}</span>
                           </div>
-                          <div style={{fontSize:11, color:"#888", marginTop:2}}>{m[0]} · {m[5]}</div>
+                          <div style={{fontSize:11, color: m[5] !== "Regular" ? "#ff8a9a" : "#888", marginTop:2}}>{m[0]} · {m[5]}</div>
                         </div>
                       </div>
-                      <div style={{fontSize:20, fontWeight:800, fontFamily:"'Barlow Condensed', sans-serif", letterSpacing:0.5, color: res ? "#fff" : "#444"}}>
-                        {res ? (isHome ? `${m[3]} – ${m[4]}` : `${m[4]} – ${m[3]}`) : "– –"}
+                      <div style={{textAlign:"right"}}>
+                        <div style={{fontSize:20, fontWeight:800, fontFamily:"'Barlow Condensed', sans-serif", letterSpacing:0.5, color: res ? "#fff" : "#444"}}>
+                          {res ? (isHome ? `${m[3]} – ${m[4]}` : `${m[4]} – ${m[3]}`) : "– –"}
+                        </div>
+                        {pkLabel && (
+                          <div style={{fontSize:10, color:"#aaa", fontFamily:"'Barlow Condensed', sans-serif", letterSpacing:1, textTransform:"uppercase", marginTop:1}}>
+                            {pkLabel}
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
                 };
-                if (!isCurrentSeason) {
+                if (!isInProgressSeason) {
                   return [...played].reverse().map((m, i) => <MatchRow key={i} m={m} rowKey={i} />);
                 }
                 return (
@@ -1884,7 +1919,7 @@ ${rows}
 
             <div style={{background:"rgba(255,255,255,0.03)", borderRadius:12, overflow:"hidden"}}>
               <div style={{
-                display:"grid", gridTemplateColumns:"100px 1fr 1fr 80px 60px 100px",
+                display:"grid", gridTemplateColumns:"100px 1fr 1fr 110px 60px 100px",
                 padding:"10px 16px", background:"rgba(255,255,255,0.07)",
                 fontSize:12, color:"#888", textTransform:"uppercase", letterSpacing:2, fontFamily:"'Barlow Condensed', sans-serif", fontWeight:700
               }}>
@@ -1894,9 +1929,11 @@ ${rows}
                 const isHome = m[1] === selectedTeam;
                 const res = getResult(m, selectedTeam);
                 const resColor = res==="W" ? "#27ae60" : res==="L" ? "#e74c3c" : "#f39c12";
+                const pd = getPenData(m);
+                const pkText = pd ? (pd.h != null ? ` (${pd.h}–${pd.a} PK)` : " (PK)") : "";
                 return (
                   <div key={i} style={{
-                    display:"grid", gridTemplateColumns:"100px 1fr 1fr 80px 60px 100px",
+                    display:"grid", gridTemplateColumns:"100px 1fr 1fr 110px 60px 100px",
                     padding:"10px 16px", borderBottom:"1px solid rgba(255,255,255,0.04)",
                     fontSize:13, alignItems:"center",
                     background: i%2===0 ? "transparent" : "rgba(255,255,255,0.02)"
@@ -1904,7 +1941,10 @@ ${rows}
                     <span style={{color:"#888", fontSize:12}}>{m[0]}</span>
                     <span style={{fontWeight: isHome ? 700 : 400, color: isHome ? "#fff" : "#aaa"}}>{m[1]}</span>
                     <span style={{fontWeight: !isHome ? 700 : 400, color: !isHome ? "#fff" : "#aaa"}}>{m[2]}</span>
-                    <span style={{fontWeight:700}}>{m[3]} – {m[4]}</span>
+                    <span style={{fontWeight:700}}>
+                      {m[3]} – {m[4]}
+                      {pkText && <span style={{fontSize:10, color:"#aaa", fontWeight:500}}>{pkText}</span>}
+                    </span>
                     <span style={{color:resColor, fontWeight:700}}>{res}</span>
                     <span style={{color:"#888", fontSize:11, background:"rgba(255,255,255,0.07)", padding:"2px 6px", borderRadius:4, display:"inline-block"}}>{m[5]}</span>
                   </div>
